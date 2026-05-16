@@ -1,0 +1,1964 @@
+openapi: 3.0.3
+info:
+  title: Биржа билетов API
+  description: |
+    P2P-платформа безопасной перепродажи билетов через эскроу.
+    Базовый путь: /api/v1/
+    Swagger UI доступен на /api/docs (только staging).
+  version: 1.0.0
+  contact:
+    name: TicketExchange Team
+
+servers:
+  - url: https://api.ticketexchange.ru/api/v1
+    description: Production
+  - url: https://staging.ticketexchange.ru/api/v1
+    description: Staging
+
+tags:
+  - name: auth
+    description: Аутентификация и сессии
+  - name: users
+    description: Профиль и KYC
+  - name: listings
+    description: Объявления
+  - name: transactions
+    description: Транзакции и эскроу
+  - name: disputes
+    description: Арбитраж и претензии
+  - name: reviews
+    description: Отзывы
+  - name: admin
+    description: Административная панель (только role=admin)
+  - name: webhooks
+    description: Входящие вебхуки от внешних сервисов
+
+# ─────────────────────────────────────────────
+#  PATHS
+# ─────────────────────────────────────────────
+paths:
+
+  # ── AUTH ──────────────────────────────────
+  /auth/request-otp:
+    post:
+      tags: [auth]
+      summary: Запросить SMS OTP
+      description: |
+        Генерирует 6-значный OTP, сохраняет в Redis (TTL 5 мин).
+        Rate limit: не более 5 запросов с одного IP за 10 минут.
+      operationId: requestOtp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestOtpDto'
+      responses:
+        '200':
+          description: OTP отправлен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtpSentResponse'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /auth/verify-otp:
+    post:
+      tags: [auth]
+      summary: Подтвердить OTP и получить JWT
+      operationId: verifyOtp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyOtpDto'
+      responses:
+        '200':
+          description: Аутентификация успешна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokensResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Обновить access token
+      operationId: refreshToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenDto'
+      responses:
+        '200':
+          description: Новая пара токенов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokensResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Инвалидировать refresh token
+      operationId: logout
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Выход выполнен
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: Профиль текущего пользователя
+      operationId: getMe
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Профиль
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ── USERS ─────────────────────────────────
+  /users/kyc/buyer:
+    put:
+      tags: [users]
+      summary: Базовый KYC покупателя (имя, email)
+      operationId: updateBuyerKyc
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BuyerKycDto'
+      responses:
+        '200':
+          description: KYC обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /users/kyc/seller:
+    put:
+      tags: [users]
+      summary: Расширенный KYC продавца (паспорт, банковские реквизиты)
+      description: Паспортные данные хранятся в зашифрованном виде (AES-256).
+      operationId: updateSellerKyc
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SellerKycDto'
+      responses:
+        '200':
+          description: KYC обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /users/{id}/public:
+    get:
+      tags: [users]
+      summary: Публичный профиль пользователя
+      operationId: getUserPublicProfile
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Публичный профиль
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicUserProfile'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── LISTINGS ──────────────────────────────
+  /listings:
+    get:
+      tags: [listings]
+      summary: Каталог объявлений с фильтрами
+      operationId: getListings
+      parameters:
+        - name: category
+          in: query
+          schema:
+            type: string
+            enum: [concert, sport, theater, standup, other]
+        - name: city
+          in: query
+          schema:
+            type: string
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: price_min
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+        - name: price_max
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+            minimum: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: Список объявлений с пагинацией
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingListResponse'
+
+    post:
+      tags: [listings]
+      summary: Создать объявление
+      description: |
+        Multipart: поля формы + файл билета (PDF/JPG/PNG, max 10 МБ).
+        Сервер вычисляет SHA-256 хэш файла. Цена не может превышать номинал × 1.15.
+        Один аккаунт — не более одного объявления на одно мероприятие.
+      operationId: createListing
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CreateListingDto'
+      responses:
+        '201':
+          description: Объявление создано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Listing'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Конфликт — дубликат файла или дубликат по мероприятию
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /listings/my:
+    get:
+      tags: [listings]
+      summary: Listings owned by the current seller
+      operationId: getMyListings
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current seller listings
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ListingDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /listings/{id}:
+    get:
+      tags: [listings]
+      summary: Страница объявления
+      operationId: getListing
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Объявление
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [listings]
+      summary: Снять объявление (только владелец или admin)
+      operationId: deleteListing
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '204':
+          description: Объявление снято
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Невозможно снять объявление в статусе RESERVED или SOLD
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /listings/{id}/presigned-upload:
+    post:
+      tags: [listings]
+      summary: Получить presigned URL для загрузки файла билета
+      description: Возвращает presigned POST URL для прямой загрузки в Yandex Object Storage (TTL 15 мин).
+      operationId: getPresignedUploadUrl
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PresignedUploadRequestDto'
+      responses:
+        '200':
+          description: Presigned URL
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PresignedUploadResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── TRANSACTIONS ──────────────────────────
+  /transactions:
+    post:
+      tags: [transactions]
+      summary: Начать покупку (создаёт платёж в ЮKassa)
+      description: |
+        Блокирует объявление на 15 минут (RESERVED).
+        Возвращает URL платёжной формы ЮKassa для редиректа.
+      operationId: createTransaction
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTransactionDto'
+      responses:
+        '201':
+          description: Транзакция создана, платёж инициирован
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionCreatedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Объявление уже зарезервировано или продано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /transactions/my/purchases:
+    get:
+      tags: [transactions]
+      summary: Purchases of the current user
+      operationId: getMyPurchases
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current buyer transactions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Transaction'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /transactions/my/payouts:
+    get:
+      tags: [transactions]
+      summary: Seller payout rows for the current user
+      operationId: getMyPayouts
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current seller payouts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SellerPayout'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /transactions/{id}:
+    get:
+      tags: [transactions]
+      summary: Статус транзакции
+      operationId: getTransaction
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Транзакция
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /transactions/{id}/confirm-delivery:
+    post:
+      tags: [transactions]
+      summary: Покупатель подтверждает получение билета
+      description: Инициирует выплату 85% продавцу. Доступно только покупателю по сделке.
+      operationId: confirmDelivery
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Получение подтверждено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '400':
+          description: Транзакция не в статусе delivered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /transactions/{id}/ticket:
+    get:
+      tags: [transactions]
+      summary: Получить presigned URL файла билета
+      description: |
+        Доступно только покупателю по подтверждённой транзакции (статус delivered и выше).
+        Возвращает presigned GET URL с TTL 1 час.
+        Фиксирует delivery_at, IP и хэш файла (delivery receipt).
+      operationId: getTicketUrl
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Presigned URL для скачивания билета
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketUrlResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── DISPUTES ──────────────────────────────
+  /disputes:
+    post:
+      tags: [disputes]
+      summary: Открыть претензию
+      description: |
+        Доступно покупателю в течение 7 дней после даты мероприятия.
+        Основания: not_scanned, wrong_event, not_delivered.
+        Обязательна загрузка доказательства.
+      operationId: createDispute
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CreateDisputeDto'
+      responses:
+        '201':
+          description: Претензия открыта
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispute'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Претензия по этой транзакции уже существует или окно истекло
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /disputes/{id}:
+    get:
+      tags: [disputes]
+      summary: Статус спора
+      operationId: getDispute
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Спор
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispute'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /disputes/{id}/evidence:
+    post:
+      tags: [disputes]
+      summary: Загрузить доказательство
+      description: Доступно покупателю-инициатору пока спор в статусе open или awaiting_seller.
+      operationId: uploadEvidence
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Фото, видео или документ (max 50 МБ)
+      responses:
+        '200':
+          description: Доказательство добавлено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispute'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /disputes/{id}/seller-response:
+    post:
+      tags: [disputes]
+      summary: Ответ продавца на претензию
+      description: Доступно продавцу в течение 48 часов после открытия спора.
+      operationId: sellerResponse
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SellerDisputeResponseDto'
+      responses:
+        '200':
+          description: Ответ зарегистрирован
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispute'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── REVIEWS ───────────────────────────────
+  /reviews:
+    post:
+      tags: [reviews]
+      summary: Оставить отзыв
+      description: |
+        Доступно обеим сторонам после перехода транзакции в статус completed.
+        Слепое голосование: отзывы скрыты до тех пор, пока обе стороны не оставили
+        отзыв или не истёк 7-дневный срок.
+      operationId: createReview
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReviewDto'
+      responses:
+        '201':
+          description: Отзыв создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Отзыв по этой транзакции уже оставлен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /reviews/transaction/{transactionId}:
+    get:
+      tags: [reviews]
+      summary: Отзывы по сделке
+      operationId: getTransactionReviews
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: transactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Список отзывов
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Review'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── ADMIN ─────────────────────────────────
+  /admin/dashboard:
+    get:
+      tags: [admin]
+      summary: Счётчики дашборда
+      operationId: adminDashboard
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Метрики дашборда
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDashboardStats'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/disputes:
+    get:
+      tags: [admin]
+      summary: Список открытых споров
+      operationId: adminGetDisputes
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, awaiting_seller, under_review, resolved]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Список споров с пагинацией
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputeListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/disputes/{id}/resolve:
+    post:
+      tags: [admin]
+      summary: Вынести решение по спору
+      operationId: adminResolveDispute
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveDisputeDto'
+      responses:
+        '200':
+          description: Решение вынесено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispute'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/users:
+    get:
+      tags: [admin]
+      summary: Поиск пользователей
+      operationId: adminGetUsers
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          description: Поиск по телефону или email
+          schema:
+            type: string
+        - name: is_blocked
+          in: query
+          schema:
+            type: boolean
+        - name: kyc_status
+          in: query
+          schema:
+            type: string
+            enum: [none, basic, verified]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Список пользователей
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/users/{id}/block:
+    post:
+      tags: [admin]
+      summary: Заблокировать / разблокировать пользователя
+      operationId: adminBlockUser
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlockUserDto'
+      responses:
+        '200':
+          description: Статус обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/listings:
+    get:
+      tags: [admin]
+      summary: Список объявлений (с фильтрами)
+      operationId: adminGetListings
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/ListingStatus'
+        - name: seller_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Список объявлений
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/listings/{id}/deactivate:
+    post:
+      tags: [admin]
+      summary: Ручное снятие объявления администратором
+      operationId: adminDeactivateListing
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        '200':
+          description: Объявление снято
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Listing'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/transactions:
+    get:
+      tags: [admin]
+      summary: Список транзакций
+      operationId: adminGetTransactions
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/TransactionStatus'
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Список транзакций
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/transactions/{id}/force-payout:
+    post:
+      tags: [admin]
+      summary: Ручной запуск выплаты при сбое
+      operationId: adminForcePayout
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payout_type]
+              properties:
+                payout_type:
+                  type: string
+                  enum: [payout_85, payout_15]
+      responses:
+        '200':
+          description: Выплата инициирована
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/blacklist:
+    get:
+      tags: [admin]
+      summary: Список записей в blacklist
+      operationId: adminGetBlacklist
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [phone, email, card_hash, file_hash]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Blacklist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlacklistListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags: [admin]
+      summary: Добавить запись в blacklist
+      operationId: adminAddToBlacklist
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBlacklistEntryDto'
+      responses:
+        '201':
+          description: Запись добавлена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlacklistEntry'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Запись уже существует
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /admin/blacklist/{id}:
+    delete:
+      tags: [admin]
+      summary: Удалить запись из blacklist
+      operationId: adminRemoveFromBlacklist
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '204':
+          description: Запись удалена
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── WEBHOOKS ──────────────────────────────
+  /webhooks/yukassa:
+    post:
+      tags: [webhooks]
+      summary: Webhook от ЮKassa
+      description: |
+        Обрабатывает события: payment.succeeded, payment.canceled, refund.succeeded.
+        Подпись проверяется через HMAC-SHA256.
+      operationId: yukassaWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/YukassaWebhookEvent'
+      responses:
+        '200':
+          description: Событие принято
+        '400':
+          description: Некорректная подпись или тело
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+# ─────────────────────────────────────────────
+#  COMPONENTS
+# ─────────────────────────────────────────────
+components:
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    PathId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Не авторизован
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Нет доступа
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Ресурс не найден
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooManyRequests:
+      description: Превышен rate limit
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+
+    # ── Enums ─────────────────────────────
+    ListingStatus:
+      type: string
+      enum: [draft, active, reserved, sold, completed, cancelled]
+
+    TransactionStatus:
+      type: string
+      enum: [pending, escrow, delivered, confirmed, completed, disputed, refunded]
+
+    DisputeStatus:
+      type: string
+      enum: [open, awaiting_seller, under_review, resolved]
+
+    DisputeReason:
+      type: string
+      enum: [not_scanned, wrong_event, not_delivered]
+
+    DisputeResolution:
+      type: string
+      enum: [refund_buyer, refund_partial, reject]
+
+    UserRole:
+      type: string
+      enum: [buyer, seller, both, admin]
+
+    KycStatus:
+      type: string
+      enum: [none, basic, verified]
+
+    BlacklistType:
+      type: string
+      enum: [phone, email, card_hash, file_hash]
+
+    # ── Error ─────────────────────────────
+    ErrorResponse:
+      type: object
+      required: [statusCode, error, message]
+      properties:
+        statusCode:
+          type: integer
+          example: 400
+        error:
+          type: string
+          example: BAD_REQUEST
+        message:
+          type: string
+          example: sale_price exceeds 115% of nominal_price
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              constraint:
+                type: string
+
+    # ── Pagination ────────────────────────
+    PaginationMeta:
+      type: object
+      required: [total, page, limit]
+      properties:
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+
+    # ── Auth ──────────────────────────────
+    RequestOtpDto:
+      type: object
+      required: [phone]
+      properties:
+        phone:
+          type: string
+          pattern: '^\+7\d{10}$'
+          example: '+79001234567'
+
+    OtpSentResponse:
+      type: object
+      properties:
+        message:
+          type: string
+          example: OTP sent
+        expires_at:
+          type: string
+          format: date-time
+
+    VerifyOtpDto:
+      type: object
+      required: [phone, code]
+      properties:
+        phone:
+          type: string
+          pattern: '^\+7\d{10}$'
+        code:
+          type: string
+          pattern: '^\d{6}$'
+
+    RefreshTokenDto:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+
+    AuthTokensResponse:
+      type: object
+      required: [access_token, refresh_token, expires_in]
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        expires_in:
+          type: integer
+          description: Время жизни access token в секундах
+          example: 900
+
+    # ── Users ─────────────────────────────
+    UserProfile:
+      type: object
+      required: [id, phone, role, kyc_status, is_blocked, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        phone:
+          type: string
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/UserRole'
+        kyc_status:
+          $ref: '#/components/schemas/KycStatus'
+        is_blocked:
+          type: boolean
+        rating_avg:
+          type: number
+          format: float
+          minimum: 1
+          maximum: 5
+        deals_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+
+    PublicUserProfile:
+      type: object
+      required: [id, name, rating_avg, deals_count, success_rate, kyc_status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        rating_avg:
+          type: number
+          format: float
+        deals_count:
+          type: integer
+        success_rate:
+          type: number
+          format: float
+          description: Процент успешных транзакций (0–1)
+        kyc_status:
+          $ref: '#/components/schemas/KycStatus'
+        member_since:
+          type: string
+          format: date
+
+    BuyerKycDto:
+      type: object
+      required: [name, email]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 255
+        email:
+          type: string
+          format: email
+
+    SellerKycDto:
+      type: object
+      required: [name, email, passport_series, passport_number, bank_details]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 255
+        email:
+          type: string
+          format: email
+        passport_series:
+          type: string
+          pattern: '^\d{4}$'
+        passport_number:
+          type: string
+          pattern: '^\d{6}$'
+        bank_details:
+          $ref: '#/components/schemas/BankDetailsDto'
+
+    BankDetailsDto:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [card, sbp]
+        card_number:
+          type: string
+          pattern: '^\d{16}$'
+          description: Только если type=card
+        sbp_phone:
+          type: string
+          pattern: '^\+7\d{10}$'
+          description: Только если type=sbp
+        bank_name:
+          type: string
+
+    UserListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserProfile'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # ── Listings ──────────────────────────
+    CreateListingDto:
+      type: object
+      required: [title, event_date, venue, city, category, nominal_price, sale_price, file]
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 255
+        event_date:
+          type: string
+          format: date-time
+        venue:
+          type: string
+          maxLength: 255
+        city:
+          type: string
+          maxLength: 100
+        category:
+          type: string
+          enum: [concert, sport, theater, standup, other]
+        row:
+          type: string
+          maxLength: 20
+        seat:
+          type: string
+          maxLength: 20
+        nominal_price:
+          type: integer
+          minimum: 1
+          description: В копейках
+        sale_price:
+          type: integer
+          minimum: 1
+          description: |
+            В копейках. Не может превышать nominal_price × 1.15.
+            Валидируется на фронте и бэке.
+        file:
+          type: string
+          format: binary
+          description: PDF, JPG или PNG; максимум 10 МБ
+
+    Listing:
+      type: object
+      required: [id, seller_id, title, event_date, venue, city, category, nominal_price, sale_price, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        seller_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        event_date:
+          type: string
+          format: date-time
+        venue:
+          type: string
+        city:
+          type: string
+        category:
+          type: string
+        row:
+          type: string
+        seat:
+          type: string
+        nominal_price:
+          type: integer
+          description: В копейках
+        sale_price:
+          type: integer
+          description: В копейках
+        buyer_total:
+          type: integer
+          description: sale_price + 9% комиссия (в копейках)
+        status:
+          $ref: '#/components/schemas/ListingStatus'
+        file_hash:
+          type: string
+          description: SHA-256 хэш файла
+        reserved_until:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    ListingDetail:
+      allOf:
+        - $ref: '#/components/schemas/Listing'
+        - type: object
+          properties:
+            seller:
+              $ref: '#/components/schemas/PublicUserProfile'
+
+    ListingListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Listing'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    PresignedUploadRequestDto:
+      type: object
+      required: [filename, content_type, size]
+      properties:
+        filename:
+          type: string
+        content_type:
+          type: string
+          enum: [application/pdf, image/jpeg, image/png]
+        size:
+          type: integer
+          maximum: 10485760
+          description: Размер файла в байтах (max 10 МБ)
+
+    PresignedUploadResponse:
+      type: object
+      required: [upload_url, fields, file_key]
+      properties:
+        upload_url:
+          type: string
+          format: uri
+        fields:
+          type: object
+          description: Поля для multipart POST в S3
+          additionalProperties:
+            type: string
+        file_key:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    # ── Transactions ──────────────────────
+    CreateTransactionDto:
+      type: object
+      required: [listing_id]
+      properties:
+        listing_id:
+          type: string
+          format: uuid
+        return_url:
+          type: string
+          format: uri
+          description: URL для редиректа после оплаты (опционально, default — /checkout/success)
+
+    TransactionCreatedResponse:
+      type: object
+      required: [transaction_id, payment_url, reserved_until]
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+        payment_url:
+          type: string
+          format: uri
+          description: URL платёжной формы ЮKassa
+        reserved_until:
+          type: string
+          format: date-time
+          description: До этого времени объявление заблокировано
+
+    Transaction:
+      type: object
+      required: [id, listing_id, buyer_id, seller_id, gross_amount, nominal_amount, platform_fee, seller_payout_85, seller_payout_15, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        listing_id:
+          type: string
+          format: uuid
+        buyer_id:
+          type: string
+          format: uuid
+        seller_id:
+          type: string
+          format: uuid
+        gross_amount:
+          type: integer
+          description: Сумма покупателя с комиссией (в копейках)
+        nominal_amount:
+          type: integer
+          description: Номинал билета (в копейках)
+        platform_fee:
+          type: integer
+          description: Комиссия платформы 9% (в копейках)
+        seller_payout_85:
+          type: integer
+          description: 85% продавцу (в копейках)
+        seller_payout_15:
+          type: integer
+          description: 15% резерв продавцу (в копейках)
+        status:
+          $ref: '#/components/schemas/TransactionStatus'
+        yukassa_payment_id:
+          type: string
+        delivery_at:
+          type: string
+          format: date-time
+        confirmed_at:
+          type: string
+          format: date-time
+        event_date:
+          type: string
+          format: date-time
+        claims_window_end:
+          type: string
+          format: date-time
+        payout_85_at:
+          type: string
+          format: date-time
+        payout_15_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    TransactionListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Transaction'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    TicketUrlResponse:
+      type: object
+      required: [download_url, expires_at]
+      properties:
+        download_url:
+          type: string
+          format: uri
+          description: Presigned GET URL (TTL 1 час)
+        expires_at:
+          type: string
+          format: date-time
+        file_hash:
+          type: string
+          description: SHA-256 хэш для сверки целостности
+
+    SellerPayout:
+      type: object
+      required: [id, transactionId, listingTitle, amount85, reserve15, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        transactionId:
+          type: string
+          format: uuid
+        listingTitle:
+          type: string
+        amount85:
+          type: integer
+        reserve15:
+          type: integer
+        reserveReleaseAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [pending, paid, reserve_pending, reserve_paid]
+        paidAt:
+          type: string
+          format: date-time
+
+    # ── Disputes ──────────────────────────
+    CreateDisputeDto:
+      type: object
+      required: [transaction_id, reason, description, evidence_file]
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+        reason:
+          $ref: '#/components/schemas/DisputeReason'
+        description:
+          type: string
+          minLength: 20
+          maxLength: 2000
+        evidence_file:
+          type: string
+          format: binary
+          description: Обязательное доказательство (фото/видео/документ, max 50 МБ)
+
+    SellerDisputeResponseDto:
+      type: object
+      required: [response_text]
+      properties:
+        response_text:
+          type: string
+          minLength: 10
+          maxLength: 2000
+        evidence_file:
+          type: string
+          format: binary
+          description: Опциональное доказательство продавца
+
+    ResolveDisputeDto:
+      type: object
+      required: [resolution]
+      properties:
+        resolution:
+          $ref: '#/components/schemas/DisputeResolution'
+        admin_comment:
+          type: string
+          maxLength: 2000
+
+    Dispute:
+      type: object
+      required: [id, transaction_id, initiator_id, reason, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        transaction_id:
+          type: string
+          format: uuid
+        initiator_id:
+          type: string
+          format: uuid
+        reason:
+          $ref: '#/components/schemas/DisputeReason'
+        description:
+          type: string
+        evidence_keys:
+          type: array
+          items:
+            type: string
+        status:
+          $ref: '#/components/schemas/DisputeStatus'
+        resolution:
+          $ref: '#/components/schemas/DisputeResolution'
+        admin_id:
+          type: string
+          format: uuid
+        resolved_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    DisputeListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Dispute'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # ── Reviews ───────────────────────────
+    CreateReviewDto:
+      type: object
+      required: [transaction_id, score]
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+        score:
+          type: integer
+          minimum: 1
+          maximum: 5
+        text:
+          type: string
+          maxLength: 1000
+
+    Review:
+      type: object
+      required: [id, transaction_id, author_id, target_id, score, is_visible, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        transaction_id:
+          type: string
+          format: uuid
+        author_id:
+          type: string
+          format: uuid
+        target_id:
+          type: string
+          format: uuid
+        score:
+          type: integer
+          minimum: 1
+          maximum: 5
+        text:
+          type: string
+        is_visible:
+          type: boolean
+          description: false пока обе стороны не оставили отзыв или не истёк срок
+        created_at:
+          type: string
+          format: date-time
+
+    # ── Admin ─────────────────────────────
+    AdminDashboardStats:
+      type: object
+      required: [active_listings, transactions_today, open_disputes, revenue_30d]
+      properties:
+        active_listings:
+          type: integer
+        transactions_today:
+          type: integer
+        open_disputes:
+          type: integer
+        revenue_30d:
+          type: integer
+          description: Выручка платформы за 30 дней (в копейках)
+        transactions_30d:
+          type: integer
+        avg_transaction_value:
+          type: integer
+          description: Средний чек за 30 дней (в копейках)
+
+    BlockUserDto:
+      type: object
+      required: [is_blocked]
+      properties:
+        is_blocked:
+          type: boolean
+        reason:
+          type: string
+          maxLength: 500
+
+    BlacklistEntry:
+      type: object
+      required: [id, type, value, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          $ref: '#/components/schemas/BlacklistType'
+        value:
+          type: string
+        reason:
+          type: string
+        created_by:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+
+    CreateBlacklistEntryDto:
+      type: object
+      required: [type, value]
+      properties:
+        type:
+          $ref: '#/components/schemas/BlacklistType'
+        value:
+          type: string
+        reason:
+          type: string
+          maxLength: 500
+
+    BlacklistListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/BlacklistEntry'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # ── Webhooks ──────────────────────────
+    YukassaWebhookEvent:
+      type: object
+      required: [type, event, object]
+      properties:
+        type:
+          type: string
+          example: notification
+        event:
+          type: string
+          enum: [payment.succeeded, payment.canceled, refund.succeeded]
+        object:
+          type: object
+          description: Объект платежа или возврата ЮKassa
+          properties:
+            id:
+              type: string
+            status:
+              type: string
+            amount:
+              type: object
+              properties:
+                value:
+                  type: string
+                currency:
+                  type: string
+            metadata:
+              type: object
+              description: Содержит transaction_id платформы
