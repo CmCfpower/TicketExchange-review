@@ -10,9 +10,9 @@ info:
     name: TicketExchange Team
 
 servers:
-  - url: https://api.ticketexchange.ru/api/v1
+  - url: https://api.example.com/api/v1
     description: Production
-  - url: https://staging.ticketexchange.ru/api/v1
+  - url: https://staging.example.com/api/v1
     description: Staging
 
 tags:

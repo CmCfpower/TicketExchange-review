@@ -19,7 +19,7 @@ export default function PrivacyPage() {
               «О персональных данных».
             </p>
             <p className="mt-2">
-              Оператор: ООО «Биржа билетов», Россия. Контакт для запросов по ПД: privacy@birzha-biletov.ru
+              Оператор: ООО «Биржа билетов», Россия. Контакт для запросов по ПД: privacy@example.com
             </p>
           </section>
 
@@ -93,9 +93,9 @@ export default function PrivacyPage() {
             <p>В соответствии со ст. 14–17 152-ФЗ вы вправе:</p>
             <ul className="mt-2 list-disc space-y-1 pl-5">
               <li><strong>Доступ:</strong> запросить выгрузку ваших данных в разделе «Настройки аккаунта» → «Скачать мои данные»</li>
-              <li><strong>Исправление:</strong> обновить данные через личный кабинет или обратиться на privacy@birzha-biletov.ru</li>
+              <li><strong>Исправление:</strong> обновить данные через личный кабинет или обратиться на privacy@example.com</li>
               <li><strong>Удаление:</strong> удалить аккаунт в разделе «Настройки» → «Удалить аккаунт» (данные анонимизируются, транзакции сохраняются для бухгалтерии)</li>
-              <li><strong>Отзыв согласия:</strong> направить запрос на privacy@birzha-biletov.ru; отзыв согласия влечёт невозможность использования Платформы</li>
+              <li><strong>Отзыв согласия:</strong> направить запрос на privacy@example.com; отзыв согласия влечёт невозможность использования Платформы</li>
               <li><strong>Жалоба:</strong> вы вправе обратиться в Роскомнадзор (rkn.gov.ru)</li>
             </ul>
           </section>
@@ -132,7 +132,7 @@ export default function PrivacyPage() {
           <section>
             <h2 className="mb-2 text-base font-semibold text-neutral-900">8. Контакты</h2>
             <p>
-              По вопросам обработки персональных данных: <strong>privacy@birzha-biletov.ru</strong><br />
+              По вопросам обработки персональных данных: <strong>privacy@example.com</strong><br />
               Срок ответа на запросы: 30 дней (ст. 20 152-ФЗ).
             </p>
           </section>

@@ -13,7 +13,7 @@ export function PageLayout({ children }: { children: ReactNode }) {
           <div className="flex gap-4">
             <Link to="/privacy" className="hover:text-primary hover:underline">Политика конфиденциальности</Link>
             <Link to="/terms" className="hover:text-primary hover:underline">Пользовательское соглашение</Link>
-            <a href="mailto:support@birzha-biletov.ru" className="hover:text-primary hover:underline">Поддержка</a>
+            <a href="mailto:support@example.com" className="hover:text-primary hover:underline">Поддержка</a>
           </div>
         </div>
       </footer>

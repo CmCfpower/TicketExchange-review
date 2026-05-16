@@ -15,7 +15,7 @@ export default function TermsPage() {
             <p>
               Настоящее Пользовательское соглашение (далее — «Соглашение») регулирует отношения между
               ООО «Биржа билетов» (далее — «Платформа») и физическими лицами, использующими сервис
-              birzha-biletov.ru (далее — «Пользователи»).
+              example.com (далее — «Пользователи»).
             </p>
             <p className="mt-2">
               <strong>Платформа является технологическим посредником</strong>, обеспечивающим безопасную
@@ -144,7 +144,7 @@ export default function TermsPage() {
           <section>
             <h2 className="mb-2 text-base font-semibold text-neutral-900">12. Контакты</h2>
             <p>
-              ООО «Биржа билетов» · <strong>support@birzha-biletov.ru</strong>
+              ООО «Биржа билетов» · <strong>support@example.com</strong>
             </p>
           </section>
         </div>

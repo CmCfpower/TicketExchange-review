@@ -18,7 +18,7 @@ export class EmailService {
 
   constructor(private readonly cfg: ConfigService) {
     this.apiKey = cfg.get('UNISENDER_API_KEY', '')
-    this.from = cfg.get('EMAIL_FROM', 'noreply@ticketexchange.ru')
+    this.from = cfg.get('EMAIL_FROM', 'noreply@example.com')
   }
 
   async send(payload: EmailPayload, attempt = 0): Promise<void> {
@@ -136,7 +136,7 @@ export class EmailService {
     return {
       subject: '🔒 Аккаунт заблокирован',
       html: `<p>Ваш аккаунт на платформе «Биржа Билетов» был заблокирован.</p>
-             <p>Если вы считаете это ошибкой, обратитесь в поддержку: support@ticketexchange.ru</p>`,
+             <p>Если вы считаете это ошибкой, обратитесь в поддержку: support@example.com</p>`,
     }
   }
 }
